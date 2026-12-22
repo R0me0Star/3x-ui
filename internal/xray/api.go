@@ -1708,10 +1708,12 @@ func (x *XrayAPI) getTraffic(ctx context.Context, requireComplete bool, confirm 
 				lastValue = 0
 			}
 			value := stat.Value - lastValue
-			if matches := trafficRegex.FindStringSubmatch(stat.Name); len(matches) == 4 {
+			if family == "user>>>" {
+				if matches := clientTrafficRegex.FindStringSubmatch(stat.Name); len(matches) == 3 {
+					processClientTraffic(matches, value, emailTrafficMap)
+				}
+			} else if matches := trafficRegex.FindStringSubmatch(stat.Name); len(matches) == 4 {
 				processTraffic(matches, value, tagTrafficMap)
-			} else if matches := clientTrafficRegex.FindStringSubmatch(stat.Name); len(matches) == 3 {
-				processClientTraffic(matches, value, emailTrafficMap)
 			}
 		}
 	}
@@ -1801,14 +1803,17 @@ func processTraffic(matches []string, value int64, trafficMap map[string]*Traffi
 		return
 	}
 
-	traffic, ok := trafficMap[tag]
+	// Key by direction + tag so an inbound and an outbound that share the same
+	// tag never overwrite each other's counters or flags.
+	key := matches[1] + ":" + tag
+	traffic, ok := trafficMap[key]
 	if !ok {
 		traffic = &Traffic{
 			IsInbound:  isInbound,
 			IsOutbound: !isInbound,
 			Tag:        tag,
 		}
-		trafficMap[tag] = traffic
+		trafficMap[key] = traffic
 	}
 
 	if isDown {
