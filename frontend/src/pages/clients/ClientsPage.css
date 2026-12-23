@@ -71,6 +71,19 @@
   flex: 0 0 auto;
 }
 
+/* Covers the drawer-handle strip above the stuck bar and must catch taps, or they reach the
+   cards scrolling underneath (#7776). Height matches the bar's top and the page padding. */
+@media (max-width: 768px) {
+  .clients-page .content-area::before {
+    content: '';
+    position: fixed;
+    inset: 0 0 auto;
+    z-index: 11;
+    height: 60px;
+    background: var(--bg-page);
+  }
+}
+
 .filter-count {
   margin-inline-start: auto;
   color: var(--ant-color-text-secondary);

@@ -1029,3 +1029,64 @@ export const MobileCardClickOpensTheClickedClient: Story = {
     );
   },
 };
+
+// #7776: the strip above the stuck bar was see-through, so cards showed and took taps there.
+export const MobileCardsStayBelowStickyFilter: Story = {
+  parameters: {
+    a11y: { disable: true },
+    viewport: {
+      options: {
+        phone: { name: 'Phone 390', styles: { width: '390px', height: '480px' } },
+      },
+    },
+  },
+  globals: { viewport: { value: 'phone', isRotated: false } },
+  beforeEach: () => mockWorstCaseClientsApi(false),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await canvas.findByText(WORST_CASE_CLIENTS[0]!.email);
+    const card = canvasElement.querySelector<HTMLElement>('.client-card')!;
+    const filterBar = canvasElement.querySelector<HTMLElement>('.filter-bar.mobile')!;
+    const addButton = canvas.getByRole('button', { name: 'Add Clients' });
+    const isReachable = (element: HTMLElement) => {
+      const rect = element.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      return element.contains(hit);
+    };
+    expect(isReachable(addButton)).toBe(true);
+
+    window.scrollBy(0, card.getBoundingClientRect().top - 10);
+    await waitFor(() => {
+      expect(Math.round(card.getBoundingClientRect().top)).toBe(10);
+      expect(Math.round(filterBar.getBoundingClientRect().top)).toBe(60);
+    });
+    const x = window.innerWidth / 2;
+    const cardsAboveBar = [12, 30, 45, 59].filter((y) =>
+      document.elementFromPoint(x, y)?.closest('.client-card'),
+    );
+    expect(cardsAboveBar).toEqual([]);
+    expect(isReachable(canvas.getByRole('button', { name: 'Filter' }))).toBe(true);
+    expect(isReachable(canvasElement.querySelector<HTMLElement>('.drawer-handle')!)).toBe(true);
+
+    window.scrollTo(0, 0);
+    await waitFor(() => expect(isReachable(addButton)).toBe(true));
+  },
+};
+
+export const Desktop769HasNoStickyFilterCover: Story = {
+  parameters: {
+    a11y: { disable: true },
+    viewport: {
+      options: {
+        desktop769: { name: 'Desktop 769', styles: { width: '769px', height: '480px' } },
+      },
+    },
+  },
+  globals: { viewport: { value: 'desktop769', isRotated: false } },
+  beforeEach: () => mockWorstCaseClientsApi(false),
+  play: async ({ canvasElement }) => {
+    await within(canvasElement).findByText(WORST_CASE_CLIENTS[0]!.email);
+    const contentArea = canvasElement.querySelector<HTMLElement>('.content-area')!;
+    expect(getComputedStyle(contentArea, '::before').content).toBe('none');
+  },
+};
