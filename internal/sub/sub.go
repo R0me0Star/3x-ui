@@ -18,6 +18,7 @@ import (
 
 	"github.com/mhsanaei/3x-ui/v3/internal/logger"
 	"github.com/mhsanaei/3x-ui/v3/internal/subleak"
+	"github.com/mhsanaei/3x-ui/v3/internal/util/happheader"
 	"github.com/mhsanaei/3x-ui/v3/internal/web/locale"
 	"github.com/mhsanaei/3x-ui/v3/internal/web/middleware"
 	"github.com/mhsanaei/3x-ui/v3/internal/web/network"
@@ -335,11 +336,17 @@ func (s *Server) buildRouter() (*gin.Engine, *SUBController, error) {
 	happCfg.ExcludeApns, _ = s.settingService.GetSubHappExcludeApns()
 	happCfg.ColorProfile, _ = s.settingService.GetSubHappColorProfile()
 	happCfg.PingType, _ = s.settingService.GetSubHappPingType()
+	happCfg.ProxyPingMode, _ = s.settingService.GetSubHappProxyPingMode()
 	happCfg.AutoConnect, _ = s.settingService.GetSubHappAutoConnect()
 	happCfg.AutoConnectType, _ = s.settingService.GetSubHappAutoConnectType()
 	happCfg.PerAppMode, _ = s.settingService.GetSubHappPerAppMode()
 	happCfg.PerAppList, _ = s.settingService.GetSubHappPerAppList()
 	happCfg.LocalProxyAuth, _ = s.settingService.GetSubHappLocalProxyAuth()
+	customHeaders, _ := s.settingService.GetSubHappCustomHeaders()
+	happCfg.CustomHeaders, err = happheader.ParseStored(customHeaders)
+	if err != nil {
+		logger.Warning("sub: ignoring invalid Happ custom headers:", err)
+	}
 
 	incyCfg := IncyConfig{}
 	incyCfg.AutoDetect, _ = s.settingService.GetSubIncyAppAutoDetect()

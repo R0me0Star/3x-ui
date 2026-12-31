@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/mhsanaei/3x-ui/v3/internal/util/happheader"
 )
 
 var happUserAgentRegex = regexp.MustCompile(`(?i)\bhapp\b`)
@@ -30,11 +32,13 @@ type HappConfig struct {
 	ExcludeApns         bool
 	ColorProfile        string
 	PingType            string
+	ProxyPingMode       string
 	AutoConnect         bool
 	AutoConnectType     string
 	PerAppMode          string
 	PerAppList          string
 	LocalProxyAuth      string
+	CustomHeaders       []happheader.Header
 }
 
 // IsHappClient checks if the client user-agent identifies as Happ.
@@ -117,6 +121,9 @@ func ApplyHappHeaders(c *gin.Context, cfg HappConfig, isHapp bool) {
 		}
 		c.Writer.Header().Set("Ping-Type", ping)
 	}
+	if mode := strings.TrimSpace(cfg.ProxyPingMode); mode != "" {
+		c.Writer.Header().Set("Proxy-Ping-Mode", mode)
+	}
 	if cfg.AutoConnect {
 		c.Writer.Header().Set("Subscription-Autoconnect", "1")
 		autoType := strings.TrimSpace(cfg.AutoConnectType)
@@ -147,5 +154,8 @@ func ApplyHappHeaders(c *gin.Context, cfg HappConfig, isHapp bool) {
 		if list := strings.TrimSpace(cfg.PerAppList); list != "" {
 			c.Writer.Header().Set("Per-App-Proxy-List", list)
 		}
+	}
+	for _, header := range cfg.CustomHeaders {
+		c.Writer.Header().Set(header.Name, header.Value)
 	}
 }

@@ -132,11 +132,13 @@ export class AllSetting {
   subHappExcludeApns = false;
   subHappColorProfile = '';
   subHappPingType = '';
+  subHappProxyPingMode = '';
   subHappAutoConnect = false;
   subHappAutoConnectType = 'lowestdelay';
   subHappPerAppMode = 'off';
   subHappPerAppList = '';
   subHappLocalProxyAuth = 'auto';
+  subHappCustomHeaders = '';
 
   subIncyAppAutoDetect = false;
   subIncyProfileDescription = '';

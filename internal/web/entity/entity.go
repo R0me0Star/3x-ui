@@ -12,6 +12,7 @@ import (
 
 	"github.com/mhsanaei/3x-ui/v3/internal/util/common"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/cronspec"
+	"github.com/mhsanaei/3x-ui/v3/internal/util/happheader"
 )
 
 type Msg struct {
@@ -204,11 +205,15 @@ type AllSetting struct {
 	SubHappExcludeApns         bool   `json:"subHappExcludeApns" form:"subHappExcludeApns"`
 	SubHappColorProfile        string `json:"subHappColorProfile" form:"subHappColorProfile"`
 	SubHappPingType            string `json:"subHappPingType" form:"subHappPingType"`
+	SubHappProxyPingMode       string `json:"subHappProxyPingMode" form:"subHappProxyPingMode"`
 	SubHappAutoConnect         bool   `json:"subHappAutoConnect" form:"subHappAutoConnect"`
 	SubHappAutoConnectType     string `json:"subHappAutoConnectType" form:"subHappAutoConnectType"`
 	SubHappPerAppMode          string `json:"subHappPerAppMode" form:"subHappPerAppMode"`
 	SubHappPerAppList          string `json:"subHappPerAppList" form:"subHappPerAppList"`
 	SubHappLocalProxyAuth      string `json:"subHappLocalProxyAuth" form:"subHappLocalProxyAuth"`
+
+	// Custom Happ headers, one "name: value" per line; omit the key to keep the stored value (#7626).
+	SubHappCustomHeaders *string `json:"subHappCustomHeaders,omitempty" form:"subHappCustomHeaders" example:"subscriptions-collapse: 0"`
 
 	// When true, the Incy app-management headers are sent to subscribers whose
 	// User-Agent identifies the Incy app. When false, none of them are sent.
@@ -482,6 +487,12 @@ func (s *AllSetting) CheckValid() error {
 		return err
 	}
 
+	if s.SubHappCustomHeaders != nil {
+		if _, err := happheader.Parse(*s.SubHappCustomHeaders); err != nil {
+			return common.NewErrorf("Happ custom headers: %v", err)
+		}
+	}
+
 	_, err := time.LoadLocation(s.TimeLocation)
 	if err != nil {
 		return common.NewError("time location not exist:", s.TimeLocation)
@@ -571,6 +582,15 @@ type HostGroup struct {
 	MihomoX25519           bool     `json:"mihomoX25519"`
 	ShuffleHost            bool     `json:"shuffleHost"`
 	RandomCount            int      `json:"randomCount" validate:"omitempty,min=1,max=100"`
+	// Rows are the ids behind Hosts on each inbound, which the host bindings of clients name.
+	Rows []HostRowRef `json:"rows,omitempty"`
+}
+
+// HostRowRef is one address of a host group on one inbound.
+type HostRowRef struct {
+	Id        int    `json:"id" example:"1"`
+	InboundId int    `json:"inboundId" example:"1"`
+	Host      string `json:"host" example:"cdn.example.com:443"`
 }
 
 // checkSubPathsRoutable refuses served subscription paths Gin would panic on at startup:

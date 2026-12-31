@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/goccy/go-json"
@@ -884,7 +885,11 @@ func (s *SubService) getSubs(subId string) ([]string, []string, int64, xray.Clie
 			if err := s.contextErr(); err != nil {
 				return nil, nil, 0, traffic, err
 			}
-			if link := applyRemarkToLink(el.Link, el.Name); link != "" {
+			remark := el.Name
+			if remark != "" && !s.omitServerDescription {
+				remark = appendHappServerDescription(remark, el.Description)
+			}
+			if link := applyRemarkToLink(el.Link, remark); link != "" {
 				if s.strictDownload && !s.keepLink(link) {
 					return nil, nil, 0, traffic, ErrSubscriptionPayloadTooLarge
 				}
@@ -1334,6 +1339,11 @@ func (s *SubService) genTuicLink(inbound *model.Inbound, email string) string {
 		params["udp_relay_mode"] = inst.UDPRelayMode
 	}
 	params["allow_insecure"] = "0"
+	if inst.ZeroRTTHandshake {
+		params["zero_rtt_handshake"] = "1"
+	} else {
+		params["zero_rtt_handshake"] = "0"
+	}
 
 	stream := unmarshalStreamSettings(inbound.StreamSettings)
 	externalProxies, _ := stream["externalProxy"].([]any)
@@ -1687,6 +1697,15 @@ func vlessFlowAllowed(network, security string, settings map[string]any) bool {
 	return vlessEncryptionEnabled(settings)
 }
 
+// linkFlow is the flow a VLESS client connects with: none where the server runs it without one, which
+// includes a stored name the core does not know.
+func linkFlow(inbound *model.Inbound, flow, network, security string, settings map[string]any) string {
+	if inbound.DisableFlow || xray.VLESSFlow(flow) == "" || !vlessFlowAllowed(network, security, settings) {
+		return ""
+	}
+	return flow
+}
+
 func (s *SubService) genVlessLink(inbound *model.Inbound, email string) string {
 	if inbound.Protocol != model.VLESS {
 		return ""
@@ -1720,8 +1739,8 @@ func (s *SubService) genVlessLink(inbound *model.Inbound, email string) string {
 	default:
 		params["security"] = "none"
 	}
-	if len(client.Flow) > 0 && !inbound.DisableFlow && vlessFlowAllowed(streamNetwork, security, settings) {
-		params["flow"] = client.Flow
+	if flow := linkFlow(inbound, client.Flow, streamNetwork, security, settings); flow != "" {
+		params["flow"] = flow
 	}
 
 	externalProxies, _ := stream["externalProxy"].([]any)
@@ -2929,14 +2948,27 @@ func encodeURIComponent(s string) string {
 // escapeLinkFragment escapes a remark but keeps a valid ?serverDescription=<base64>
 // tail literal, which Happ reads as the subtitle (#6488, #6575).
 func escapeLinkFragment(fragment string, escape func(string) string) string {
-	before, after, ok := strings.Cut(fragment, "?serverDescription=")
-	if !ok || after == "" || strings.ContainsAny(after, " \r\n\t#&") {
-		return escape(fragment)
+	name, description := splitServerDescription(fragment)
+	return appendHappServerDescription(escape(name), description)
+}
+
+// splitServerDescription decodes the last ?serverDescription=<base64> tail off a remark;
+// a malformed one stays part of the name, even when a valid tail follows it.
+func splitServerDescription(remark string) (name, description string) {
+	const marker = "?serverDescription="
+	at := strings.LastIndex(remark, marker)
+	if at < 0 {
+		return remark, ""
 	}
-	if _, err := base64.StdEncoding.DecodeString(after); err != nil {
-		return escape(fragment)
+	encoded := remark[at+len(marker):]
+	if strings.ContainsAny(encoded, " \r\n\t#&") {
+		return remark, ""
 	}
-	return escape(before) + "?serverDescription=" + after
+	decoded, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil || len(decoded) == 0 || !utf8.Valid(decoded) {
+		return remark, ""
+	}
+	return remark[:at], string(decoded)
 }
 
 // buildExternalProxyURLLinks is a thin adapter: it maps the legacy externalProxy

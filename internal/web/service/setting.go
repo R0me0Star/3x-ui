@@ -49,6 +49,7 @@ const (
 	DefaultTrustedProxyCIDRs          = "127.0.0.1/32,::1/128"
 	maxRegexLength                    = 2048
 	subPageEnableKey                  = "subPageEnable"
+	subHappCustomHeadersKey           = "subHappCustomHeaders"
 	subJsonDomainStrategyKey          = "subJsonDomainStrategy"
 )
 
@@ -163,11 +164,13 @@ var defaultValueMap = map[string]string{
 	"subHappExcludeApns":          "false",
 	"subHappColorProfile":         "",
 	"subHappPingType":             "",
+	"subHappProxyPingMode":        "",
 	"subHappAutoConnect":          "false",
 	"subHappAutoConnectType":      "lowestdelay",
 	"subHappPerAppMode":           "off",
 	"subHappPerAppList":           "",
 	"subHappLocalProxyAuth":       "auto",
+	subHappCustomHeadersKey:       "",
 	"subIncyEnableRouting":        "false",
 	"subIncyRoutingRules":         "",
 	"subIncyAppAutoDetect":        "false",
@@ -415,6 +418,9 @@ func (s *SettingService) GetAllSetting() (*entity.AllSetting, error) {
 	if allSetting.SubPageEnable == nil {
 		allSetting.SubPageEnable = new(true)
 	}
+	if allSetting.SubHappCustomHeaders == nil {
+		allSetting.SubHappCustomHeaders = new("")
+	}
 	if allSetting.PostgresAutoMaintenanceEnabled == nil {
 		allSetting.PostgresAutoMaintenanceEnabled = new(false)
 	}
@@ -478,10 +484,19 @@ func getEnv(key, fallback string) string {
 	return val
 }
 
+// settingsNobodyChose are kept by a reset: what nodes and masters know this panel by, and how far its own
+// bookkeeping has come. None has a default to go back to.
+var settingsNobodyChose = []string{
+	"panelGuid",
+	settingNodeMtlsCaCert, settingNodeMtlsCaKey, settingNodeMtlsClientCert, settingNodeMtlsClientKey,
+	settingNodeMtlsClientPin, settingNodeMtlsClientCA,
+	database.ConfigDataSetting, resetZoneSetting, resetsRunSetting, resetsOwedSetting,
+}
+
 func (s *SettingService) ResetSettings() error {
 	db := database.GetDB()
 	if err := db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("1 = 1").Delete(model.Setting{}).Error; err != nil {
+		if err := tx.Where("key NOT IN ?", settingsNobodyChose).Delete(model.Setting{}).Error; err != nil {
 			return err
 		}
 		paths := []model.Setting{
@@ -780,34 +795,56 @@ func (s *SettingService) PanelEgressProxyURL() (string, error) {
 	if tag == "" {
 		return "", nil
 	}
-	return egressBridgeURL("panel outbound", PanelEgressInboundTag, tag)
+	proxyURL, err := egressBridgeURL(PanelEgressInboundTag, tag)
+	if err == nil && proxyURL == "" {
+		logger.Warning("panel outbound [", tag, "] is set but the running Xray does not lead there, using a direct connection")
+	}
+	return proxyURL, err
 }
 
-// NodeEgressProxyURL is PanelEgressProxyURL for the outbound a node is pinned to.
+// ErrNodeEgressDown means that this panel has no way to a node pinned to an outbound now. It is no word on the node.
+var ErrNodeEgressDown = errors.New("Xray on this panel is not running or has no such outbound")
+
+func refuseWithoutBridge(tag string) error {
+	return fmt.Errorf("the connection pinned to outbound %q is refused: %w", tag, ErrNodeEgressDown)
+}
+
+// NodeEgressProxyURL resolves the bridge to a node pinned to an outbound. Unlike the panel's own requests, it is
+// never dialed directly: that would show this server's address, and only the core here can be down.
 func (s *SettingService) NodeEgressProxyURL(nodeID int, outboundTag string) (string, error) {
-	return egressBridgeURL("node outbound", NodeEgressInboundTag(nodeID), outboundTag)
+	proxyURL, err := egressBridgeURL(NodeEgressInboundTag(nodeID), outboundTag)
+	if err == nil && proxyURL == "" {
+		err = refuseWithoutBridge(outboundTag)
+	}
+	return proxyURL, err
 }
 
-func egressBridgeURL(kind, bridge, tag string) (string, error) {
+// egressBridgeURL is empty while the running core does not have the bridge.
+func egressBridgeURL(bridge, tag string) (string, error) {
 	if err := refuseLostEgress(tag); err != nil {
 		return "", err
 	}
+	if address := egressBridgeAddress(bridge); address != "" {
+		return "socks5://" + address, nil
+	}
+	return "", nil
+}
+
+func egressBridgeAddress(bridge string) string {
 	proc := XrayProcess()
 	if proc == nil || !proc.IsRunning() {
-		logger.Warning(kind, " [", tag, "] is set but Xray is not running, using a direct connection")
-		return "", nil
+		return ""
 	}
 	cfg := proc.GetConfig()
 	if cfg == nil {
-		return "", nil
+		return ""
 	}
 	for i := range cfg.InboundConfigs {
 		if cfg.InboundConfigs[i].Tag == bridge {
-			return fmt.Sprintf("socks5://127.0.0.1:%d", cfg.InboundConfigs[i].Port), nil
+			return fmt.Sprintf("127.0.0.1:%d", cfg.InboundConfigs[i].Port)
 		}
 	}
-	logger.Warning(kind, " [", tag, "] is set but the egress bridge is not in the running config, using a direct connection")
-	return "", nil
+	return ""
 }
 
 type refusedTransport struct{ err error }
@@ -1383,6 +1420,10 @@ func (s *SettingService) GetSubHappPingType() (string, error) {
 	return s.getString("subHappPingType")
 }
 
+func (s *SettingService) GetSubHappProxyPingMode() (string, error) {
+	return s.getString("subHappProxyPingMode")
+}
+
 func (s *SettingService) GetSubHappAutoConnect() (bool, error) {
 	return s.getBool("subHappAutoConnect")
 }
@@ -1401,6 +1442,10 @@ func (s *SettingService) GetSubHappPerAppList() (string, error) {
 
 func (s *SettingService) GetSubHappLocalProxyAuth() (string, error) {
 	return s.getString("subHappLocalProxyAuth")
+}
+
+func (s *SettingService) GetSubHappCustomHeaders() (string, error) {
+	return s.getString(subHappCustomHeadersKey)
 }
 
 func (s *SettingService) GetSubIncyEnableRouting() (bool, error) {
@@ -2140,6 +2185,17 @@ func (s *SettingService) UpdateAllSetting(allSetting *entity.AllSetting, clears 
 	if err := validateFinalMaskJSONSalamander(allSetting.SubJsonFinalMask); err != nil {
 		return err
 	}
+	// Unchanged headers need no write, and a name reserved by a later release must
+	// not block every unrelated save (#7626).
+	if submitted := allSetting.SubHappCustomHeaders; submitted != nil {
+		stored, err := s.GetSubHappCustomHeaders()
+		if err != nil {
+			return err
+		}
+		if *submitted == stored {
+			allSetting.SubHappCustomHeaders = nil
+		}
+	}
 	if err := allSetting.CheckValid(); err != nil {
 		return err
 	}
@@ -2192,6 +2248,7 @@ func (s *SettingService) UpdateAllSetting(allSetting *entity.AllSetting, clears 
 			if (key == externalTrafficInformIntervalKey && allSetting.TrafficInformInterval == 0) ||
 				(key == restartOnDepletedKey && allSetting.RestartOnClientDepleted == nil) ||
 				(key == subPageEnableKey && allSetting.SubPageEnable == nil) ||
+				(key == subHappCustomHeadersKey && allSetting.SubHappCustomHeaders == nil) ||
 				(key == "subLeakAlertEnable" && allSetting.SubLeakAlertEnable == nil) ||
 				(key == subJsonDomainStrategyKey && allSetting.SubJsonDomainStrategy == "") ||
 				(key == "subLeakAlertMaxIPs" && allSetting.SubLeakAlertMaxIPs == 0) ||
@@ -2206,7 +2263,7 @@ func (s *SettingService) UpdateAllSetting(allSetting *entity.AllSetting, clears 
 				}
 				fieldV = fieldV.Elem()
 			}
-			if key == restartOnDepletedKey || key == subPageEnableKey || key == "subLeakAlertEnable" {
+			if key == restartOnDepletedKey || key == subPageEnableKey || key == subHappCustomHeadersKey || key == "subLeakAlertEnable" {
 				fieldV = fieldV.Elem()
 			}
 			value := fmt.Sprint(fieldV.Interface())
